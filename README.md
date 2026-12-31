@@ -1,6 +1,6 @@
 # Student Attendance Management System
 
-A beginner-friendly MCA mini project built with Python's standard library. It
+A mini project built with Python's standard library. It
 uses SQLite for persistent data storage and provides a menu-driven interface.
 No third-party packages are required.
 
