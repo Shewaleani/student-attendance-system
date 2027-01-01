@@ -97,6 +97,14 @@ def attendance_report(database, roll_number):
     return student, records
 
 
+def attendance_percentage(records):
+    """Return the percentage of Present statuses across attendance records."""
+    if not records:
+        return 0
+    present = sum(status == "Present" for _, status in records)
+    return present / len(records) * 100
+
+
 def export_attendance(database, output_file):
     with sqlite3.connect(database) as connection:
         records = connection.execute(
@@ -187,9 +195,9 @@ def run(database=DATABASE):
                 student, records = attendance_report(
                     database, input("Roll number: ")
                 )
-                present = sum(status == "Present" for _, status in records)
                 total = len(records)
-                percentage = (present / total * 100) if total else 0
+                present = sum(status == "Present" for _, status in records)
+                percentage = attendance_percentage(records)
                 print(f"\n{student[2]} ({student[1]})")
                 for attendance_date, status in records:
                     print(f"{attendance_date} | {status}")

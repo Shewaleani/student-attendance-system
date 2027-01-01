@@ -5,6 +5,7 @@ from pathlib import Path
 
 from main import (
     add_student,
+    attendance_percentage,
     attendance_report,
     export_attendance,
     initialize_database,
@@ -20,6 +21,15 @@ class StudentAttendanceTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp_dir.cleanup()
+
+    def test_attendance_percentage_handles_empty_and_mixed_records(self):
+        self.assertEqual(attendance_percentage([]), 0)
+        self.assertEqual(
+            attendance_percentage(
+                [("2026-12-30", "Present"), ("2026-12-31", "Absent")]
+            ),
+            50,
+        )
 
     def test_marking_again_updates_existing_attendance(self):
         add_student(self.database, "MCA01", "Asha Rao", "MCA", 2)
