@@ -18,6 +18,7 @@ DATABASE = Path(__file__).with_name("attendance.db")
 OTP_LIFETIME_SECONDS = 300
 OTP_MAX_ATTEMPTS = 5
 E164_PATTERN = re.compile(r"^\+[1-9]\d{7,14}$")
+INDIAN_MOBILE_PATTERN = re.compile(r"^(?:[6-9]\d{9}|\+91[6-9]\d{9})$")
 
 
 def initialize_database(database=DATABASE):
@@ -56,9 +57,7 @@ def initialize_database(database=DATABASE):
 
 
 def add_student(database, roll_number, name, course, semester, phone_number):
-    phone_number = phone_number.strip()
-    if not E164_PATTERN.fullmatch(phone_number):
-        raise ValueError("Phone number must use E.164 format, such as +14155552671.")
+    phone_number = normalize_indian_phone_number(phone_number)
     with sqlite3.connect(database) as connection:
         connection.execute(
             """
@@ -68,6 +67,18 @@ def add_student(database, roll_number, name, course, semester, phone_number):
             """,
             (roll_number.strip(), name.strip(), course.strip(), semester, phone_number),
         )
+
+
+def normalize_indian_phone_number(phone_number):
+    """Normalize a 10-digit Indian mobile number to E.164 format."""
+    phone_number = re.sub(r"[\s()-]", "", phone_number.strip())
+    if not INDIAN_MOBILE_PATTERN.fullmatch(phone_number):
+        raise ValueError(
+            "Enter a valid Indian mobile number: 10 digits or +91 followed by 10 digits."
+        )
+    if not phone_number.startswith("+91"):
+        phone_number = f"+91{phone_number}"
+    return phone_number
 
 
 def list_students(database):
@@ -224,13 +235,12 @@ def prompt_for_student():
     name = input("Student name: ").strip()
     course = input("Course: ").strip()
     semester = int(input("Semester (1-8): "))
-    phone_number = input("Phone number (E.164, e.g. +14155552671): ").strip()
+    phone_number = input("Indian mobile number (10 digits or +91...): ").strip()
     if not all((roll_number, name, course)):
         raise ValueError("Roll number, name, and course cannot be empty.")
     if not 1 <= semester <= 8:
         raise ValueError("Semester must be between 1 and 8.")
-    if not E164_PATTERN.fullmatch(phone_number):
-        raise ValueError("Phone number must use E.164 format, such as +14155552671.")
+    phone_number = normalize_indian_phone_number(phone_number)
     return roll_number, name, course, semester, phone_number
 
 

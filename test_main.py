@@ -13,6 +13,7 @@ from main import (
     export_attendance,
     initialize_database,
     mark_attendance,
+    normalize_indian_phone_number,
 )
 
 
@@ -34,8 +35,16 @@ class StudentAttendanceTests(unittest.TestCase):
             50,
         )
 
+    def test_indian_mobile_numbers_are_normalized_and_validated(self):
+        self.assertEqual(normalize_indian_phone_number("9876543210"), "+919876543210")
+        self.assertEqual(
+            normalize_indian_phone_number("+91 98765-43210"), "+919876543210"
+        )
+        with self.assertRaisesRegex(ValueError, "valid Indian mobile"):
+            normalize_indian_phone_number("1234567890")
+
     def test_login_sends_otp_and_accepts_matching_code(self):
-        add_student(self.database, "MCA01", "Asha Rao", "MCA", 2, "+14155552671")
+        add_student(self.database, "MCA01", "Asha Rao", "MCA", 2, "9876543210")
         sender = Mock()
         with patch("main.secrets.randbelow", return_value=123):
             student = authenticate_student(
@@ -47,11 +56,11 @@ class StudentAttendanceTests(unittest.TestCase):
 
         self.assertEqual(student[1], "MCA01")
         sender.assert_called_once()
-        self.assertEqual(sender.call_args.args[0], "+14155552671")
+        self.assertEqual(sender.call_args.args[0], "+919876543210")
         self.assertIn("000123", sender.call_args.args[1])
 
     def test_login_rejects_wrong_otp_after_five_attempts(self):
-        add_student(self.database, "MCA01", "Asha Rao", "MCA", 2, "+14155552671")
+        add_student(self.database, "MCA01", "Asha Rao", "MCA", 2, "9876543210")
         with patch("main.secrets.randbelow", return_value=123):
             with self.assertRaisesRegex(ValueError, "Too many incorrect"):
                 authenticate_student(
@@ -62,7 +71,7 @@ class StudentAttendanceTests(unittest.TestCase):
                 )
 
     def test_login_rejects_expired_otp(self):
-        add_student(self.database, "MCA01", "Asha Rao", "MCA", 2, "+14155552671")
+        add_student(self.database, "MCA01", "Asha Rao", "MCA", 2, "9876543210")
         with patch("main.secrets.randbelow", return_value=123):
             with patch("main.time.monotonic", side_effect=[100, 101, 400]):
                 with self.assertRaisesRegex(ValueError, "OTP expired"):
@@ -96,7 +105,7 @@ class StudentAttendanceTests(unittest.TestCase):
         self.assertIn("phone_number", columns)
 
     def test_marking_again_updates_existing_attendance(self):
-        add_student(self.database, "MCA01", "Asha Rao", "MCA", 2, "+14155552671")
+        add_student(self.database, "MCA01", "Asha Rao", "MCA", 2, "9876543210")
 
         mark_attendance(self.database, "MCA01", "2026-12-31", "Absent")
         mark_attendance(self.database, "MCA01", "2026-12-31", "Present")
@@ -108,12 +117,12 @@ class StudentAttendanceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "No student found"):
             mark_attendance(self.database, "missing", "2026-12-31", "Present")
 
-        add_student(self.database, "MCA01", "Asha Rao", "MCA", 2, "+14155552671")
+        add_student(self.database, "MCA01", "Asha Rao", "MCA", 2, "9876543210")
         with self.assertRaisesRegex(ValueError, "YYYY-MM-DD"):
             mark_attendance(self.database, "MCA01", "31-12-2026", "Present")
 
     def test_export_writes_header_and_attendance_rows(self):
-        add_student(self.database, "MCA01", "Asha Rao", "MCA", 2, "+14155552671")
+        add_student(self.database, "MCA01", "Asha Rao", "MCA", 2, "9876543210")
         mark_attendance(self.database, "MCA01", "2026-12-31", "Present")
         output = Path(self.temp_dir.name) / "attendance.csv"
 

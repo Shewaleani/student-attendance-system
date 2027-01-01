@@ -28,16 +28,16 @@ export TWILIO_AUTH_TOKEN="your-auth-token"
 export TWILIO_FROM_NUMBER="+15551234567"
 ```
 
-Phone numbers entered for students must use E.164 format (for example,
-`+14155552671`). A new database prompts for an initial student registration;
-the app then sends a six-digit OTP to that student's registered number. The
-menu is available only after successful OTP verification. Existing databases
-are migrated to include a phone-number field, but each existing student must
-have a valid number added before they can log in. An administrator can set
-existing numbers with a SQLite update such as:
+Enter an Indian mobile number as 10 digits (for example, `9876543210`) or in
+`+91` format; the app stores it in E.164 format. A new database prompts for an
+initial student registration; the app then sends a six-digit OTP to that
+student's registered number. The menu is available only after successful OTP
+verification. Existing databases are migrated to include a phone-number field,
+but each existing student must have a valid number added before they can log
+in. An administrator can set existing numbers with a SQLite update such as:
 
 ```sql
-UPDATE students SET phone_number = '+14155552671' WHERE roll_number = 'MCA01';
+UPDATE students SET phone_number = '+919876543210' WHERE roll_number = 'MCA01';
 ```
 
 ```bash
