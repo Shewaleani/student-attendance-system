@@ -1,10 +1,13 @@
 import csv
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 from main import (
     add_student,
+    authenticate_student,
     attendance_percentage,
     attendance_report,
     export_attendance,
@@ -31,8 +34,69 @@ class StudentAttendanceTests(unittest.TestCase):
             50,
         )
 
+    def test_login_sends_otp_and_accepts_matching_code(self):
+        add_student(self.database, "MCA01", "Asha Rao", "MCA", 2, "+14155552671")
+        sender = Mock()
+        with patch("main.secrets.randbelow", return_value=123):
+            student = authenticate_student(
+                self.database,
+                "MCA01",
+                otp_input=Mock(return_value="000123"),
+                sms_sender=sender,
+            )
+
+        self.assertEqual(student[1], "MCA01")
+        sender.assert_called_once()
+        self.assertEqual(sender.call_args.args[0], "+14155552671")
+        self.assertIn("000123", sender.call_args.args[1])
+
+    def test_login_rejects_wrong_otp_after_five_attempts(self):
+        add_student(self.database, "MCA01", "Asha Rao", "MCA", 2, "+14155552671")
+        with patch("main.secrets.randbelow", return_value=123):
+            with self.assertRaisesRegex(ValueError, "Too many incorrect"):
+                authenticate_student(
+                    self.database,
+                    "MCA01",
+                    otp_input=Mock(return_value="wrong"),
+                    sms_sender=Mock(),
+                )
+
+    def test_login_rejects_expired_otp(self):
+        add_student(self.database, "MCA01", "Asha Rao", "MCA", 2, "+14155552671")
+        with patch("main.secrets.randbelow", return_value=123):
+            with patch("main.time.monotonic", side_effect=[100, 101, 400]):
+                with self.assertRaisesRegex(ValueError, "OTP expired"):
+                    authenticate_student(
+                        self.database,
+                        "MCA01",
+                        otp_input=Mock(return_value="000123"),
+                        sms_sender=Mock(),
+                    )
+
+    def test_initialize_database_adds_phone_to_existing_student_table(self):
+        legacy_database = Path(self.temp_dir.name) / "legacy.db"
+        with sqlite3.connect(legacy_database) as connection:
+            connection.execute(
+                """
+                CREATE TABLE students (
+                    id INTEGER PRIMARY KEY,
+                    roll_number TEXT NOT NULL UNIQUE,
+                    name TEXT NOT NULL,
+                    course TEXT NOT NULL,
+                    semester INTEGER NOT NULL
+                )
+                """
+            )
+
+        initialize_database(legacy_database)
+        with sqlite3.connect(legacy_database) as connection:
+            columns = {
+                row[1] for row in connection.execute("PRAGMA table_info(students)")
+            }
+        self.assertIn("phone_number", columns)
+
     def test_marking_again_updates_existing_attendance(self):
-        add_student(self.database, "MCA01", "Asha Rao", "MCA", 2)
+        add_student(self.database, "MCA01", "Asha Rao", "MCA", 2, "+14155552671")
 
         mark_attendance(self.database, "MCA01", "2026-12-31", "Absent")
         mark_attendance(self.database, "MCA01", "2026-12-31", "Present")
@@ -44,12 +108,12 @@ class StudentAttendanceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "No student found"):
             mark_attendance(self.database, "missing", "2026-12-31", "Present")
 
-        add_student(self.database, "MCA01", "Asha Rao", "MCA", 2)
+        add_student(self.database, "MCA01", "Asha Rao", "MCA", 2, "+14155552671")
         with self.assertRaisesRegex(ValueError, "YYYY-MM-DD"):
             mark_attendance(self.database, "MCA01", "31-12-2026", "Present")
 
     def test_export_writes_header_and_attendance_rows(self):
-        add_student(self.database, "MCA01", "Asha Rao", "MCA", 2)
+        add_student(self.database, "MCA01", "Asha Rao", "MCA", 2, "+14155552671")
         mark_attendance(self.database, "MCA01", "2026-12-31", "Present")
         output = Path(self.temp_dir.name) / "attendance.csv"
 

@@ -1,12 +1,23 @@
 """A small command-line student attendance management system."""
 
+import base64
 import csv
+import os
+import re
+import secrets
 import sqlite3
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from datetime import date
 from pathlib import Path
 
 
 DATABASE = Path(__file__).with_name("attendance.db")
+OTP_LIFETIME_SECONDS = 300
+OTP_MAX_ATTEMPTS = 5
+E164_PATTERN = re.compile(r"^\+[1-9]\d{7,14}$")
 
 
 def initialize_database(database=DATABASE):
@@ -19,10 +30,18 @@ def initialize_database(database=DATABASE):
                 roll_number TEXT NOT NULL UNIQUE,
                 name TEXT NOT NULL,
                 course TEXT NOT NULL,
-                semester INTEGER NOT NULL CHECK (semester BETWEEN 1 AND 8)
+                semester INTEGER NOT NULL CHECK (semester BETWEEN 1 AND 8),
+                phone_number TEXT NOT NULL DEFAULT ''
             )
             """
         )
+        student_columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(students)")
+        }
+        if "phone_number" not in student_columns:
+            connection.execute(
+                "ALTER TABLE students ADD COLUMN phone_number TEXT NOT NULL DEFAULT ''"
+            )
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS attendance (
@@ -36,11 +55,18 @@ def initialize_database(database=DATABASE):
         )
 
 
-def add_student(database, roll_number, name, course, semester):
+def add_student(database, roll_number, name, course, semester, phone_number):
+    phone_number = phone_number.strip()
+    if not E164_PATTERN.fullmatch(phone_number):
+        raise ValueError("Phone number must use E.164 format, such as +14155552671.")
     with sqlite3.connect(database) as connection:
         connection.execute(
-            "INSERT INTO students (roll_number, name, course, semester) VALUES (?, ?, ?, ?)",
-            (roll_number.strip(), name.strip(), course.strip(), semester),
+            """
+            INSERT INTO students
+                (roll_number, name, course, semester, phone_number)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (roll_number.strip(), name.strip(), course.strip(), semester, phone_number),
         )
 
 
@@ -54,9 +80,76 @@ def list_students(database):
 def find_student(database, roll_number):
     with sqlite3.connect(database) as connection:
         return connection.execute(
-            "SELECT id, roll_number, name, course, semester FROM students WHERE roll_number = ?",
+            """
+            SELECT id, roll_number, name, course, semester, phone_number
+            FROM students WHERE roll_number = ?
+            """,
             (roll_number.strip(),),
         ).fetchone()
+
+
+def send_sms(phone_number, message):
+    account_sid = os.environ.get("TWILIO_ACCOUNT_SID")
+    auth_token = os.environ.get("TWILIO_AUTH_TOKEN")
+    from_number = os.environ.get("TWILIO_FROM_NUMBER")
+    if not account_sid or not auth_token or not from_number:
+        raise RuntimeError(
+            "Set TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_FROM_NUMBER "
+            "to send login OTPs."
+        )
+    if not E164_PATTERN.fullmatch(from_number):
+        raise RuntimeError("TWILIO_FROM_NUMBER must use E.164 format.")
+
+    url = f"https://api.twilio.com/2010-04-01/Accounts/{account_sid}/Messages.json"
+    payload = urllib.parse.urlencode(
+        {"To": phone_number, "From": from_number, "Body": message}
+    ).encode()
+    request = urllib.request.Request(url, data=payload, method="POST")
+    request.add_header(
+        "Authorization",
+        "Basic " + base64.b64encode(f"{account_sid}:{auth_token}".encode()).decode(),
+    )
+    request.add_header("Content-Type", "application/x-www-form-urlencoded")
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            if response.status != 201:
+                raise RuntimeError(f"Twilio returned HTTP {response.status}.")
+    except urllib.error.URLError as error:
+        status = getattr(error, "code", None)
+        if status:
+            raise RuntimeError(
+                f"Twilio rejected the SMS request (HTTP {status})."
+            ) from error
+        raise RuntimeError("Could not reach Twilio to send the login OTP.") from error
+
+
+def authenticate_student(database, roll_number, otp_input=None, sms_sender=None):
+    student = find_student(database, roll_number)
+    if student is None:
+        raise ValueError("No student found with that roll number.")
+    if not student[5]:
+        raise ValueError(
+            "No phone number is registered for this student; ask an administrator "
+            "to update the student record."
+        )
+
+    otp = f"{secrets.randbelow(1_000_000):06d}"
+    if sms_sender is None:
+        sms_sender = send_sms
+    sms_sender(student[5], f"Your login OTP is {otp}. It expires in 5 minutes.")
+    expires_at = time.monotonic() + OTP_LIFETIME_SECONDS
+    if otp_input is None:
+        otp_input = input
+
+    for _ in range(OTP_MAX_ATTEMPTS):
+        if time.monotonic() >= expires_at:
+            raise ValueError("OTP expired; request a new login code.")
+        entered_otp = otp_input("OTP: ").strip()
+        if time.monotonic() >= expires_at:
+            raise ValueError("OTP expired; request a new login code.")
+        if secrets.compare_digest(entered_otp, otp):
+            return student
+    raise ValueError("Too many incorrect OTP attempts.")
 
 
 def mark_attendance(database, roll_number, attendance_date, status):
@@ -131,11 +224,14 @@ def prompt_for_student():
     name = input("Student name: ").strip()
     course = input("Course: ").strip()
     semester = int(input("Semester (1-8): "))
+    phone_number = input("Phone number (E.164, e.g. +14155552671): ").strip()
     if not all((roll_number, name, course)):
         raise ValueError("Roll number, name, and course cannot be empty.")
     if not 1 <= semester <= 8:
         raise ValueError("Semester must be between 1 and 8.")
-    return roll_number, name, course, semester
+    if not E164_PATTERN.fullmatch(phone_number):
+        raise ValueError("Phone number must use E.164 format, such as +14155552671.")
+    return roll_number, name, course, semester, phone_number
 
 
 def display_menu():
@@ -153,6 +249,30 @@ def display_menu():
 
 def run(database=DATABASE):
     initialize_database(database)
+    with sqlite3.connect(database) as connection:
+        has_students = connection.execute(
+            "SELECT EXISTS(SELECT 1 FROM students)"
+        ).fetchone()[0]
+    if not has_students:
+        print("No students are registered. Create the first student account.")
+        try:
+            add_student(database, *prompt_for_student())
+        except (ValueError, sqlite3.IntegrityError) as error:
+            print(f"Error: {error}")
+            return
+
+    while True:
+        roll_number = input("Roll number to log in: ").strip()
+        try:
+            student = authenticate_student(database, roll_number)
+            print(f"Welcome, {student[2]}.")
+            break
+        except ValueError as error:
+            print(f"Login failed: {error}")
+        except RuntimeError as error:
+            print(f"Login failed: {error}")
+            return
+
     while True:
         display_menu()
         choice = input("Choose an option: ").strip()

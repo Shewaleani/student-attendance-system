@@ -7,6 +7,7 @@ No third-party packages are required.
 ## Features
 
 - Register students with a unique roll number, course, and semester
+- Require a roll-number login with a time-limited SMS OTP
 - List and search registered students
 - Record attendance by date; editing the same student's date replaces the old
   status instead of creating a duplicate
@@ -18,6 +19,26 @@ No third-party packages are required.
 - Python 3.9 or newer
 
 ## Run
+
+Configure Twilio SMS delivery before starting the app:
+
+```bash
+export TWILIO_ACCOUNT_SID="your-account-sid"
+export TWILIO_AUTH_TOKEN="your-auth-token"
+export TWILIO_FROM_NUMBER="+15551234567"
+```
+
+Phone numbers entered for students must use E.164 format (for example,
+`+14155552671`). A new database prompts for an initial student registration;
+the app then sends a six-digit OTP to that student's registered number. The
+menu is available only after successful OTP verification. Existing databases
+are migrated to include a phone-number field, but each existing student must
+have a valid number added before they can log in. An administrator can set
+existing numbers with a SQLite update such as:
+
+```sql
+UPDATE students SET phone_number = '+14155552671' WHERE roll_number = 'MCA01';
+```
 
 ```bash
 python main.py
@@ -42,5 +63,5 @@ attendance, produces per-student summaries, and exports records for reporting.
 
 **Technology:** Python, SQLite, CSV.
 
-**Main modules:** Student registration and lookup, attendance entry and
+**Main modules:** Student registration and OTP login, attendance entry and
 reporting, and CSV export.
